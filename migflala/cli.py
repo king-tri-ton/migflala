@@ -17,7 +17,12 @@ def make(name):
 def migrate():
     """Применяет все ожидающие миграции."""
     migflala_instance.migrate()
-    
+
+@mig_cli.command('rollback')
+def rollback():
+    """Отменяет последнюю партию миграций."""
+    migflala_instance.rollback()
+
 # Для того чтобы подключить это в __init__.py
 def init_cli(app, mig_instance):
     global migflala_instance

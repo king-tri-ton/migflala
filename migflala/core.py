@@ -115,3 +115,63 @@ def down(schema):
                     return 
                     
         print(f"Успешно применено {len(pending)} миграций (Batch: {batch}).")
+
+    def _get_last_batch(self):
+        """Определяет номер последней примененной партии."""
+        with self._get_db() as conn:
+            cursor = conn.execute('SELECT MAX(batch) FROM migrations')
+            result = cursor.fetchone()[0]
+            return result
+
+    def _get_migrations_by_batch(self, batch):
+        """Возвращает список миграций для конкретной партии в обратном порядке."""
+        with self._get_db() as conn:
+            cursor = conn.execute(
+                'SELECT migration FROM migrations WHERE batch = ? ORDER BY id DESC', 
+                (batch,)
+            )
+            return [row[0] for row in cursor.fetchall()]
+
+    def rollback(self):
+        """Отменяет последнюю партию (batch) миграций."""
+        self._ensure_migrations_table()
+        last_batch = self._get_last_batch()
+
+        if not last_batch:
+            print("Нет миграций для отката.")
+            return
+
+        migrations = self._get_migrations_by_batch(last_batch)
+
+        with self._get_db() as conn:
+            for filename in migrations:
+                filepath = os.path.join(self.migrations_dir, filename)
+
+                # Если кто-то случайно удалил файл миграции, предупреждаем
+                if not os.path.exists(filepath):
+                    print(f"Внимание: файл {filename} не найден! Пропускаем.")
+                    continue
+
+                # Динамически загружаем файл
+                spec = importlib.util.spec_from_file_location("migration_module", filepath)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+
+                print(f"Откат миграции: {filename}...")
+                try:
+                    schema_instance = Schema(conn)
+                    # Вызываем метод down()
+                    mod.down(schema_instance)
+                    
+                    # Удаляем запись о миграции из таблицы
+                    conn.execute('DELETE FROM migrations WHERE migration = ?', (filename,))
+                    print(f"Миграция {filename} успешно отменена!")
+                except Exception as e:
+                    print(f"Ошибка при откате {filename}: {e}")
+                    conn.rollback()
+                    return
+
+        print(f"Откат завершен (Batch: {last_batch}).")
+
+
+
